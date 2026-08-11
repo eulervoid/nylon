@@ -1,0 +1,298 @@
+import("stdfaust.lib");
+
+// linear mapping functions
+mapLinear(mapmin, mapmax, normalizedValue) = mapmin + (normalizedValue * (mapmax-mapmin));
+normalizeLinear(mapmin, mapmax, mappedValue) = (mappedValue - mapmin) / (mapmax - mapmin);
+
+// logarithmic mapping functions
+mapLogarithmic(mapmin, mapmax, normalizedValue) = exp(log(mapmin) + (normalizedValue * log(mapmax / mapmin)));
+normalizeLogarithmic(mapmin, mapmax, mappedValue) = log(mappedValue / mapmin) / log(mapmax / mapmin);
+
+mapStepped(mapmin, mapmax, normalizedValue) = floor(mapLinear(mapmin, mapmax, normalizedValue));
+
+psmootht(time) = si.polySmooth(nentry("gate", 0, 0, 1, 0), ba.tau2pole(time), 1);
+psmooth = psmootht(0.005);
+
+onVelocity  = nentry("noteOnVelocity", 0, 0, 1, 0) : psmooth;
+offVelocity = nentry("noteOffVelocity", 0, 0, 1, 0) : psmooth;
+timbre      = nentry("noteTimbre", 0, 0, 1, 0) : psmooth;
+pitchbend   = nentry("notePitchbend", 0, 0, 1, 0) : psmooth;
+pressure    = nentry("notePressure", 0, 0, 1, 0) : psmooth;
+
+modSignals(m1, m2, m3, m4, m5, m6) =
+(m1, m2, m3, m4, m5, m6, onVelocity, timbre, pitchbend, offVelocity, pressure);
+
+modulation(N, mid, amount) = 0, (si.bus(N) : ba.selectn(N, mid-1) : *(amount)) : select2(mid);
+
+// create a modulatable parameter with two modulation slots and 6 modulator inputs
+// sliderPattern should look like this:
+// sliderPattern(i) = vslider("param/id/%i", ...)
+modulatableParameter(modSignals, sliderPattern, mapping, mapmin, mapmax) =
+  par(i, 5, sliderPattern(i)) : modCore(modSignals) : clip : mapping(mapmin, mapmax)
+	with {
+		modCore(modSignals, parameter, modId0, modAmount0, modId1, modAmount1) =
+		  parameter : psmooth :
+		  +((modId0, modAmount0, modSignals) : modulation(ba.count(modSignals))) :
+		  +((modId1, modAmount1, modSignals) : modulation(ba.count(modSignals)));
+		clip = max(0) : min(1);
+	};
+
+
+modulatableParameterWithBargraph(modSignals, sliderPattern, bargraph, mapping, mapmin, mapmax) =
+  par(i, 5, sliderPattern(i)) : modCore(modSignals) : clip : bargraph : mapping(mapmin, mapmax)
+	with {
+		modCore(modSignals, parameter, modId0, modAmount0, modId1, modAmount1) =
+		  parameter : psmooth :
+		  +((modId0, modAmount0, modSignals) : modulation(ba.count(modSignals))) :
+		  +((modId1, modAmount1, modSignals) : modulation(ba.count(modSignals)));
+		clip = max(0) : min(1);
+	};
+
+modulatableParameterWithMultiply(modSignals, sliderPattern, multiply, mapping, mapmin, mapmax) =
+  par(i, 5, sliderPattern(i)) : modCore(modSignals) : clip : mapping(mapmin, mapmax)
+	with {
+		modCore(modSignals, parameter, modId0, modAmount0, modId1, modAmount1) =
+		  parameter : psmooth :
+		  +((modId0, modAmount0, modSignals) : modulation(ba.count(modSignals))) :
+		  +((modId1, modAmount1, modSignals) : modulation(ba.count(modSignals))) :
+      *(multiply);
+		clip = max(0) : min(1);
+	};
+
+
+//--------------------------`(wcas.)functionTable`-----------------------------
+// Takes a function func and produces output suitable to fill an rdtable with
+// the function between x0 and x1
+// -> see tanht for usage example
+//
+// #### Usage
+//
+// ```
+// si.bus(N) : drywet(N, wetLevel, skewDry, processing) : si.bus(N)
+// ```
+//
+// Where:
+//
+// * `func`: the function to fill the table with
+// * `size`: the size of the table
+// * `x0`: lower bound x-value
+// * `x1`: upper bound x-value
+//-----------------------------------------------------------------------------
+functionTable(func, size, x0, x1) = func(((float(ba.time)/float(size))*(x1-x0))-x1);
+
+
+//-------------------------------`(wcas.)tanht`--------------------------------
+// Produces a lookup-table for tanh between x0 and x1 with size 1 << 16
+//
+// #### Usage
+//
+// ```
+// _ : tanht(x0, x1) : _
+// ```
+//
+// Where:
+//
+// * `x0`: lower bound x-value
+// * `x1`: upper bound x-value
+//-----------------------------------------------------------------------------
+tanht(x0, x1, x) = s1*(1-d)+(s2*d)
+with {
+  ts = 1 << 16;
+  table = functionTable(ma.tanh, ts, x0, x1);
+  xpos = ((x-x0)/(x1-x0)) : min(.999) : max(.001) : *(ts); // normLinear
+  i = int(xpos);
+  d = ma.decimal(xpos);
+  s1 = rdtable(ts, table, i);
+  s2 = rdtable(ts+1, table, i+1);
+};
+
+
+//------------------------------`(wcas.)drywet`--------------------------------
+// Takes an N-channel signal, applys some processing and blends between wet
+// and dry signal bus
+//
+// #### Usage
+//
+// ```
+// si.bus(N) : drywet(N, wetLevel, skewDry, processing) : si.bus(N)
+// ```
+//
+// Where:
+//
+// * `N`: int, number of channels
+// * `wetLevel`: float between 0 and 1
+// * `skewDry`: tilts the dry/wet balance
+// * `processing`: the processing to apply
+//-----------------------------------------------------------------------------
+drywet(N, wetLevel, skewDry, processing) =
+	par(i, N, _) <:
+	processing, par(i, N, _) :
+	par(i, N, *(wetLevel)), par(i, N, *(1-(skewDry*wetLevel))) :>
+	par(i, N, _);
+
+
+//-----------------------------`(wcas.)feedback`-------------------------------
+// Takes an N-channel signal, applys some processing and feeds the output into
+// the input, multiplied by level
+//
+// #### Usage
+//
+// ```
+// si.bus(N) : feedback(N, level, processing) : si.bus(N)
+// ```
+//
+// Where:
+//
+// * `N`: int, number of channels
+// * `level`: feedback gain
+// * `processing`: the processing to apply
+//-----------------------------------------------------------------------------
+feedback(N, level, processing) = (par(i, N*2, _) :> processing) ~ par(i, N, *(level));
+
+
+//-----------------------------`(wcas.)crossed_feedback`-------------------------------
+// Takes an N-channel signal, applys some processing and feeds the output into
+// the input, processed by fbprocessing with the channels crossed
+//
+// #### Usage
+//
+// ```
+// si.bus(N) : crossed_feedback(N, fbprocessing, processing) : si.bus(N)
+// ```
+//
+// Where:
+//
+// * `N`: int, number of channels
+// * `processing`: the processing to apply
+// * `fbprocessing`: processing to apply to the feedback path
+//-----------------------------------------------------------------------------
+crossed_feedback(N, fbprocessing, processing) = (ro.cross(N), par(i, N, _) :> processing) ~ par(i, N, fbprocessing);
+
+
+//--------------------------------`(wcas.)lsum`--------------------------------
+// Sums all elements of a list
+//
+// #### Usage
+//
+// ```
+// lsum((a, b, ...)) : _
+// ```
+//
+// Where:
+//
+// * `(a, b, ...)`: a list of floats
+//-----------------------------------------------------------------------------
+lsum((x, xs)) = lsum(xs) + x;
+lsum(x) = x;
+
+
+//--------------------------------`(wcas.)lrev`--------------------------------
+// Reverses a list
+//
+// #### Usage
+//
+// ```
+// lrev((a, b, ...)) : _, _, ...
+// ```
+//
+// Where:
+//
+// * `(a, b, ...)`: a list of floats
+//-----------------------------------------------------------------------------
+lrev((x, xs)) = lrev(xs), x;
+lrev(x) = x;
+
+
+//-------------------------------`(wcas.)ltail`--------------------------------
+// Gets the last element from a list
+//
+// #### Usage
+//
+// ```
+// ltail((a, b, ..., n)) : _
+// ```
+//
+// Where:
+//
+// * `(a, b, ..., n)`: a list of floats
+//-----------------------------------------------------------------------------
+ltail(x) = ba.take(ba.count(x), x);
+
+
+//-------------------------------`(wcas.)lapply`-------------------------------
+// Apply a function to all elements of a list
+//
+// #### Usage
+//
+// ```
+// lapply((a, b, ...), f) : _
+// ```
+//
+// Where:
+//
+// * `(a, b, ...)`: a list
+// * `f`: the function to apply
+//-----------------------------------------------------------------------------
+lapply((x, xs), f) = f(x), lapply(xs, f);
+lapply(x, f) = f(x);
+
+
+//-------------------------------`(wcas.)lzip`---------------------------------
+// Zips two lists together by applying a two argument function to each pair
+// precondition: the lists have to be equal length!
+//
+// #### Usage
+//
+// ```
+// lzip((a1, b1, ...), (a2, b2, ...), f) : _
+// ```
+//
+// Where:
+//
+// * `(a1, b1, ...)`: first list
+// * `(a1, b1, ...)`: second list
+// * `f`: the function to apply
+//-----------------------------------------------------------------------------
+lzip(a, b, f) = par(i, N, f( a : ba.selectn(N, i), b : ba.selectn(N, i)))
+with {
+	N = min(ba.count(a), ba.count(b));
+};
+
+//-------------------------------`(wcas.)lnormalize`--------------------------------
+// Normalize list interpreted as vector
+//
+// #### Usage
+//
+// ```
+// lnormalize((a, b, ...)) : (a, b, ...)
+// ```
+//
+// Where:
+//
+// * `(a, b, ...)`: a list
+//-----------------------------------------------------------------------------
+lnormalize(x) = fapply(x, /(lsum(x)));
+
+
+//------------------------`(wcas.)distorted_phasor`----------------------------
+// Rising phase between (0, 1) distorted by a list of realtive lengths
+//
+// #### Usage
+//
+// ```
+// distorted_phasor(lengths, freq) : _
+// ```
+//
+// Where:
+//
+// * `lengths`: a list of lengths in the form (a, b, c, d)
+// * `freq`: the cycling frequency
+//-----------------------------------------------------------------------------
+ distorted_phasor(lengths, freq) = ((increment(lengths) : + : ma.decimal) ~ _) : *(N)
+ with {
+ 	N = ba.count(lengths);
+ 	L = lsum(lengths);
+
+ 	increment(lengths, current) =
+ 		current, (lengths : ba.selectn(N, floor(current*N)) : ma.inv : *(L) : /(N) : *(freq) : /(float(ma.SR)));
+ };
