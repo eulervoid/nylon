@@ -1,3 +1,5 @@
+![Nylon](./header.jpg)
+
 # Nylon
 
 A synthesizer plug-in generating sound from cyclic bezier paths with some subtractive synthesis and a sprinkle of FM.
@@ -26,10 +28,10 @@ cmake --build build --config Release -j
 ```
 
 Artefacts land in `build/Nylon_artefacts/`.
-
 Formats: **AU**, **VST3**, **Standalone**.
 
-## Factory presets
+## Factory Presets
+Some of the presets i could still get my hands on.
 
 ```bash
 ./Scripts/install-presets.sh
@@ -40,10 +42,10 @@ Formats: **AU**, **VST3**, **Standalone**.
 Production headers live in `Source/Audio/*Dsp.h` (generated from `Source/Audio/Faust/*.dsp` with Faust 2.85.9).
 
 ```bash
-nix shell nixpkgs#faust -c ./Scripts/generate-all.sh   # or faust on PATH
-./Scripts/generate.sh Mix.dsp …    # single file (+ faust flags)
-./Scripts/watch-faust-dsp.sh       # requires entr
-./Scripts/blockdiagram.sh Mix      # SVG diagram
+nix shell nixpkgs#faust              # or install faust any other way
+./Scripts/generate-all.sh            # run all codegen
+./Scripts/generate.sh Mix.dsp ...    # single file (+ faust flags)
+./Scripts/blockdiagram.sh Mix        # SVG diagram
 ```
 
 ## Layout
@@ -67,8 +69,16 @@ Optional live layout reload: define `NYLON_LAYOUT_DEV=1`.
 
 ## License
 
-GPL-3.0-or-later — see `LICENSE`.
+Unless otherwise stated, this project is licensed under **GPL-3.0-or-later** — see `LICENSE`.
 
 Copyright (c) 2017-2026 Thomas Meerpohl, Joshua Peschke, Clemens Schmiegel.
 
-UI font is DM Sans (SIL OFL) under `Resources/Layout/OFL.txt`. This project uses [JUCE](https://juce.com) (AGPLv3 or commercial); see `Libraries/JUCE/LICENSE.md`.
+### Third-party
+
+| Component | Location | License |
+|-----------|----------|---------|
+| [JUCE](https://juce.com) | `Libraries/JUCE` (submodule) | AGPLv3 or commercial — see `Libraries/JUCE/LICENSE.md` |
+| [nlohmann/json](https://github.com/nlohmann/json) | `Source/Modules/wcas_core/Json/json.hpp` | MIT |
+| [dRowAudio](https://github.com/drowaudio/drowaudio) (`TriggeredScope`, `LockFreeFifo`) | `Source/Modules/…` | MIT |
+| Faust architecture headers | `Source/Modules/wcas_audio/Audio/Faust/` | GPL-3.0 with linking exception |
+| [DM Sans](https://github.com/googlefonts/dm-fonts) | `Resources/Layout/*.otf` | SIL OFL — see `Resources/Layout/OFL.txt` |
